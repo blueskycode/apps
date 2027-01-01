@@ -11,3 +11,9 @@ This repository contains standalone browser applications intended for public Git
 - Keep app source portable and self-contained where practical. Maintain index.html as a simple launcher and link every new public app from it.
 - Test changes before publication; verify the remote file or deployment. Use descriptive, non-personal commit messages.
 - If sensitive data is detected, do not push it. If accidentally published, report the issue immediately; removing it from the latest version does not remove Git history.
+
+## App versioning and release reporting
+- Every app must display its current version prominently in its own UI, preferably directly below or beside the title, including on mobile screens.
+- Use semantic versioning (MAJOR.MINOR.PATCH), starting at v1.0.0 for an initial usable release. Increment PATCH for fixes and minor adjustments, MINOR for backward-compatible features, and MAJOR for breaking changes.
+- Increment the visible version whenever publishing changed app code, include the new version in the commit message, and verify that the deployed page shows the expected version when possible. Never report a version as deployed until verified; distinguish pushed code from a completed deployment.
+- Report the new version and app URL to the user after each release so they can identify cached or stale pages and include the version in bug reports.
