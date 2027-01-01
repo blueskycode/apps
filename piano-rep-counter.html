@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101c1b">
+<title>Piano Rep Counter</title>
+<style>
+:root{color-scheme:dark;--bg:#101c1b;--panel:#192b29;--line:#36504d;--text:#edf6ef;--muted:#a8bdb5;--accent:#c8f79a;--ink:#173119;--amber:#f1c78c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,sans-serif;min-height:100dvh}main{max-width:600px;margin:auto;padding:22px 18px 35px}header{display:flex;align-items:center;justify-content:space-between;gap:14px}h1{font-size:22px;letter-spacing:-.8px;margin:0;font-weight:720}button,input,select{font:inherit}button{cursor:pointer;-webkit-tap-highlight-color:transparent;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:16px;min-height:48px;padding:10px 16px;font-weight:650}button:disabled{opacity:.35;cursor:default}button:focus-visible,select:focus-visible{outline:3px solid var(--accent);outline-offset:3px}#status{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:7px}.dot{width:8px;height:8px;border-radius:50%;background:#81918a}.active .dot{background:var(--accent);box-shadow:0 0 10px #c8f7957a}.hero{background:linear-gradient(145deg,#233b35,#192b29);border:1px solid var(--line);border-radius:30px;padding:29px 18px 24px;margin:26px 0 14px;text-align:center}.eyebrow{font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);font-weight:700}.count{font-size:clamp(96px,27vw,156px);font-weight:730;color:var(--accent);line-height:1.03;letter-spacing:-7px;font-variant-numeric:tabular-nums;margin:13px 0 7px}.hint{font-size:15px;color:var(--muted);line-height:1.5;min-height:46px;max-width:345px;margin:0 auto}.steps{display:flex;justify-content:center;gap:8px;margin:18px 0 12px}.step{height:6px;width:42px;background:#42615a;border-radius:8px}.step.full{background:var(--accent)}.meter{height:5px;background:#334d48;border-radius:10px;overflow:hidden;max-width:180px;margin:15px auto 0}.meter>div{height:100%;background:var(--accent);width:0%;transition:width .11s}.controls{display:grid;grid-template-columns:1fr 2fr 1fr;gap:10px}.primary{background:var(--accent);color:var(--ink);border-color:transparent;min-height:64px;font-size:21px}.primary.stop{background:#f1d5c7;color:#402720}.adjust{font-size:23px}.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.stat{border:1px solid var(--line);border-radius:16px;padding:14px}.stat small{color:var(--muted);display:block;font-size:12px}.stat strong{display:block;font-size:23px;margin-top:4px;font-variant-numeric:tabular-nums}.aux{display:flex;gap:10px}.aux button{flex:1;font-size:14px}details{margin-top:18px;border-top:1px solid var(--line);padding-top:15px;color:var(--muted);font-size:14px}summary{cursor:pointer;color:var(--text);font-weight:650}label{display:block;margin-top:14px}select{display:block;width:100%;margin-top:5px;padding:10px;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:10px}p{line-height:1.55}.notice{padding:12px;border-radius:12px;background:#382e20;color:var(--amber);font-size:13px;margin:12px 0;display:none}.notice.show{display:block}.match{height:5px;overflow:hidden;border-radius:9px;background:#314e45;margin:10px auto 0;max-width:180px}.match>div{height:100%;width:0;background:#8fc2ff;transition:width .15s}.foot{font-size:12px;color:var(--muted);margin-top:20px;text-align:center}.history{font-size:13px;margin-top:8px}.history div{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:9px 0}.green{color:var(--accent)}.sr{position:absolute;left:-9999px}
+@media(max-height:720px){main{padding-top:14px}.hero{margin-top:17px;padding:17px 15px}.count{font-size:100px}.hint{min-height:36px}.steps{margin:10px 0}.stats{margin:10px 0}}
+</style></head><body>
+<main>
+<header><h1>Piano Rep Counter</h1><div id="status"><span class="dot"></span><span id="statusText">Ready</span></div></header>
+<div class="notice" id="notice" role="alert"></div>
+<section class="hero" aria-label="Repetitions">
+<div id="phase" class="eyebrow">Repetitions</div>
+<div id="count" class="count" aria-live="polite">0</div>
+<div id="hint" class="hint">Press Play, then perform the same drill three times, with a short pause between each.</div>
+<div id="steps" class="steps" aria-label="Learning progress"><div class="step"></div><div class="step"></div><div class="step"></div></div>
+<div class="meter" aria-label="Microphone level"><div id="level"></div></div>
+<div id="matchWrap" class="match" hidden aria-label="Pattern progress"><div id="match"></div></div>
+</section>
+<div class="controls"><button id="minus" class="adjust" aria-label="Subtract one repetition" disabled>−1</button><button id="play" class="primary">▶ Play</button><button id="plus" class="adjust" aria-label="Add one repetition" disabled>+1</button></div>
+<div class="stats"><div class="stat"><small>Elapsed time</small><strong id="clock">00:00</strong></div><div class="stat"><small>Average detected rep</small><strong id="average">—</strong></div></div>
+<div class="aux"><button id="relearn" disabled>Learn new drill</button><button id="reset" disabled>Reset count</button></div>
+<details><summary>Settings & diagnostics</summary>
+<label>Recognition tolerance<select id="tolerance"><option value="strict">More precise</option><option value="relaxed" selected>Relaxed (recommended)</option><option value="loose">More forgiving</option></select></label>
+<label>Learning pause between repeats<select id="pause"><option value="0.7">0.7 seconds</option><option value="1" selected>1 second</option><option value="1.6">1.6 seconds (slow exercises)</option><option value="2.3">2.3 seconds (very slow)</option></select></label>
+<label>Microphone sensitivity<select id="sensitivity"><option value="0.55">Higher (quiet piano)</option><option value="1" selected>Normal</option><option value="2">Lower (noisy room)</option></select></label>
+<p id="diagnostic">Microphone not started.</p><p>Use the same piano tone and position throughout a session. Avoid backing tracks or metronome clicks audible to the phone. If learning mistakes occur, pause, press Learn new drill and demonstrate again. Learning may need extra examples if the first three disagree.</p>
+<p>Blue bar: estimated progress through the learned pattern. The green meter shows microphone activity, not recognition confidence.</p>
+</details>
+<details><summary>Recent practice</summary><div class="history" id="history"></div><button id="clearHistory" style="margin-top:10px">Clear history</button></details>
+<p class="foot">Microphone only · no MIDI · audio processed on this device · experimental</p>
+</main>
+<script id="engine">
+"use strict";
+const FEATURES=84, clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function unit(a){let n=Math.sqrt(a.reduce((s,v)=>s+v*v,0))||1;return a.map(v=>v/n)}
+function dot(a,b){let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return clamp(s,0,1)}
+// Absolute pitch bands plus chroma: octave errors are tolerated only weakly.
+function featureDistance(a,b){return 1-(.84*dot(a.v,b.v)+.16*dot(a.c,b.c))}
+function makeFeature(v){v=unit(v);let c=Array(12).fill(0);v.forEach((x,i)=>c[i%12]+=x);return {v,c:unit(c)}}
+function featureFromSpectrum(db,sr,fft){let v=Array(FEATURES).fill(0),df=sr/fft,peak=-Infinity;
+let lo=Math.max(1,Math.ceil(48/df)),hi=Math.min(db.length-2,Math.floor(5000/df));
+for(let i=lo;i<=hi;i++)peak=Math.max(peak,db[i]);
+if(!Number.isFinite(peak))return makeFeature(v);
+for(let i=lo;i<=hi;i++){if(db[i]<peak-39||db[i]<db[i-1]||db[i]<db[i+1])continue;
+let d=(db[i-1]-2*db[i]+db[i+1]),off=Number.isFinite(d)&&d<-.01?clamp(.5*(db[i-1]-db[i+1])/d,-.5,.5):0;
+let midi=69+12*Math.log2((i+off)*df/440),p=midi-28,idx=Math.floor(p),frac=p-idx;
+let a=Math.pow(10,(db[i]-peak)/34);if(idx>=0&&idx<FEATURES)v[idx]+=a*(1-frac);if(idx+1>=0&&idx+1<FEATURES)v[idx+1]+=a*frac;}
+return makeFeature(v)}
+// Edit alignment between demonstrations, normalized by longer event count.
+function demoDistance(a,b){let prev=Array.from({length:b.length+1},(_,i)=>i*.63);
+for(let i=1;i<=a.length;i++){let row=[i*.63];for(let j=1;j<=b.length;j++)row[j]=Math.min(prev[j]+.63,row[j-1]+.63,prev[j-1]+featureDistance(a[i-1],b[j-1]));prev=row}
+return prev[b.length]/Math.max(a.length,b.length,1)}
+function chooseTemplates(demos){let best=[];for(let i=0;i<demos.length;i++)for(let j=i+1;j<demos.length;j++)for(let k=j+1;k<demos.length;k++){let set=[demos[i],demos[j],demos[k]];let ds=[demoDistance(set[0],set[1]),demoDistance(set[0],set[2]),demoDistance(set[1],set[2])];if(Math.max(...ds)<=.29&&(!best.length||ds.reduce((a,b)=>a+b,0)<best[0]))best=[ds.reduce((a,b)=>a+b,0),set]}
+return best.length?best[1]:null}
+const OPTIONS={strict:{max:.13,match:.25,coverage:.9,anchor:.28},relaxed:{max:.215,match:.40,coverage:.76,anchor:.38},loose:{max:.30,match:.48,coverage:.66,anchor:.46}};
+class Matcher{
+ constructor(templates,mode="relaxed"){this.templates=templates;this.opt=OPTIONS[mode];this.eventIndex=0;this.reset()}
+ reset(){this.rows=this.templates.map(t=>Array(t.length+1).fill(null));this.progress=0}
+ push(x,timestamp){const opt=this.opt,ix=++this.eventIndex;let best=null;this.progress=0;
+ for(let k=0;k<this.templates.length;k++){
+ const t=this.templates[k],old=this.rows[k],now=Array(t.length+1).fill(null),L=t.length;
+ let anchor=featureDistance(t[0],x);if(anchor<=opt.anchor)now[1]={cost:anchor,matches:1,start:ix,time:timestamp,lastMatch:true};
+ const update=(j,c)=>{if(!c||ix-c.start+1>L*1.7+3||timestamp-c.time>180000)return;if(!now[j]||c.cost<now[j].cost||(c.cost===now[j].cost&&c.matches>now[j].matches))now[j]=c};
+ for(let j=1;j<=L;j++){
+ const dist=featureDistance(t[j-1],x);
+ if(old[j-1])update(j,{...old[j-1],cost:old[j-1].cost+dist,matches:old[j-1].matches+(dist<=opt.match?1:0),lastMatch:dist<=opt.match});
+ if(old[j]&&j<L)update(j,{...old[j],cost:old[j].cost+.55,lastMatch:false});
+ // Deleting an internal template event may recover missed notes; never skip the final anchor.
+ if(j>1&&j<L&&now[j-1])update(j,{...now[j-1],cost:now[j-1].cost+.58,lastMatch:false});
+ const c=now[j];if(c&&c.cost/Math.max(1,j)<opt.max+.05)this.progress=Math.max(this.progress,j/L);
+ }
+ this.rows[k]=now;const end=now[L],tail=featureDistance(t[L-1],x);
+ if(end&&end.lastMatch&&tail<=opt.anchor&&end.matches/L>=opt.coverage&&end.cost/L<=opt.max&&ix-end.start+1>=Math.ceil(L*opt.coverage)){
+ let hit={score:1-end.cost/L,duration:Math.max(0,(timestamp-end.time)/1000),length:L};if(!best||hit.score>best.score)best=hit;
+ }
+ }
+ if(best){this.reset(); // allow a shared final/initial note in continuous ascending/descending scales
+ this.templates.forEach((t,k)=>{let d=featureDistance(t[0],x);if(d<=opt.anchor)this.rows[k][1]={cost:d,matches:1,start:ix,time:timestamp,lastMatch:true}});return best}
+ return null}
+}
+// Onset stream; detects attacks AND a significant spectrum change, then captures the attack's pitch content.
+class EventDetector{
+ constructor(){this.reset()}
+ reset(){this.last=null;this.prev=null;this.prevRms=0;this.lastAt=-Infinity;this.pending=null;this.lastSound=-Infinity;this.sounding=false}
+ frame(f,rms,threshold,at){let event=null;let audible=rms>=threshold;
+ if(audible){this.lastSound=at;let onset=!this.sounding,change=this.last?featureDistance(this.last,f):1,frameChange=this.prev?featureDistance(this.prev,f):1;
+ let attack=rms>Math.max(threshold*1.1,this.prevRms*1.65);
+ if(!this.pending&&at-this.lastAt>=85&&(onset||change>.25||(attack&&frameChange>.055)||(attack&&at-this.lastAt>170)))this.pending={at,f};
+ if(this.pending&&at-this.pending.at>=35){this.last=f;this.lastAt=at;event={...f,at:this.pending.at};this.pending=null}
+ }else if(this.pending&&at-this.pending.at>=35){this.last=this.pending.f;this.lastAt=at;event={...this.pending.f,at:this.pending.at};this.pending=null}
+ this.sounding=audible;this.prev=f;this.prevRms=rms;return event}
+}
+if(typeof module!=="undefined")module.exports={featureDistance,makeFeature,featureFromSpectrum,demoDistance,chooseTemplates,Matcher,EventDetector};
+</script>
+<script id="app">
+"use strict";
+const $=id=>document.getElementById(id);
+const ui={count:$("count"),phase:$("phase"),hint:$("hint"),play:$("play"),status:$("status"),statusText:$("statusText"),notice:$("notice"),level:$("level"),match:$("match"),steps:$("steps"),clock:$("clock"),average:$("average")};
+let stream=null,ctx=null,analyser=null,source=null,loop=null,wake=null,active=false,starting=false,mode="ready",count=0,started=0,elapsed=0,durations=[],demos=[],segment=[],templates=null,matcher=null,detector=new EventDetector(),quietSince=0,noise=.0015,calibrateUntil=0,rms=0,threshold=.007,events=0,lastEvent=0,lastHit=0,token=0,sessionSaved=false,lastRender=0;
+let spectrum,wave,history=[];try{history=JSON.parse(localStorage.getItem("pianorep.history")||"[]");if(!Array.isArray(history))history=[]}catch{}
+function note(t){ui.notice.textContent=t;ui.notice.classList.toggle("show",!!t)}
+function timeFormat(seconds){let s=Math.floor(seconds);return Math.floor(s/60).toString().padStart(2,"0")+":"+(s%60).toString().padStart(2,"0")}
+function render(){ui.count.textContent=count;ui.clock.textContent=timeFormat(active?(performance.now()-started)/1000:elapsed);ui.average.textContent=durations.length?(durations.reduce((s,x)=>s+x,0)/durations.length).toFixed(1)+"s":"—";ui.play.textContent=starting?"Starting…":active?"■ Stop":"▶ Play";ui.play.classList.toggle("stop",active);ui.play.disabled=starting;ui.status.classList.toggle("active",active);ui.statusText.textContent=starting?"Connecting":mode==="learn"?"Learning":mode==="count"?"Listening":mode==="stopped"?"Stopped":"Ready";ui.phase.textContent=mode==="learn"?"Learning your drill":"Repetitions";[...ui.steps.children].forEach((n,i)=>n.classList.toggle("full",i<(templates?3:Math.min(3,demos.length))));ui.steps.hidden=mode==="count"||mode==="stopped";$("matchWrap").hidden=mode!=="count";$("relearn").disabled=!active;$("reset").disabled=mode!=="count"&&mode!=="stopped";$("minus").disabled=mode!=="count"&&mode!=="stopped"||count===0;$("plus").disabled=mode!=="count"&&mode!=="stopped";$("pause").disabled=mode==="count";ui.match.style.width=(matcher?matcher.progress*100:0)+"%"}
+function clearModel(){demos=[];segment=[];templates=null;matcher=null;count=0;durations=[];events=0;lastEvent=0;lastHit=0;quietSince=0;detector.reset();sessionSaved=false;mode="learn";ui.hint.textContent="Play one full repetition, release the keys, then pause about "+(Number($("pause").value)+.5).toFixed(1)+" seconds. Repeat three times.";note("");render()}
+function historyRender(){let h=$("history");h.replaceChildren();if(!history.length){h.textContent="No sessions saved yet.";return}for(let a of history.slice(0,12)){let row=document.createElement("div"),left=document.createElement("span"),right=document.createElement("strong");left.textContent=new Date(a.date).toLocaleString()+" · "+timeFormat(a.seconds);right.textContent=a.count+" reps";row.append(left,right);h.append(row)}}
+function saveHistory(){if(sessionSaved||!templates||count===0)return;history.unshift({date:Date.now(),seconds:elapsed,count});history=history.slice(0,60);try{localStorage.setItem("pianorep.history",JSON.stringify(history))}catch{}sessionSaved=true;historyRender()}
+async function stop(){++token;active=false;starting=false;if(loop){clearInterval(loop);loop=null}elapsed=started?Math.max(0,(performance.now()-started)/1000):0;let s=stream;stream=null;s?.getTracks().forEach(t=>t.stop());let c=ctx;ctx=null;if(c&&c.state!=="closed")c.close().catch(()=>{});if(wake){wake.release().catch(()=>{});wake=null}mode="stopped";ui.level.style.width="0";ui.hint.textContent=templates?"Session complete. Press Play to learn the next drill.":"Stopped before learning completed. Press Play to try again.";saveHistory();render()}
+async function start(){if(starting||active)return;starting=true;const my=++token;note("");render();
+ if(!navigator.mediaDevices?.getUserMedia){starting=false;note("Microphone API unavailable here. Open this HTML in Chrome via HTTPS or http://localhost. Android file previews may block access.");render();return}
+ try{
+ let s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1},video:false});
+ if(my!==token){s.getTracks().forEach(t=>t.stop());return}stream=s;
+ const AC=window.AudioContext||window.webkitAudioContext;ctx=new AC();await ctx.resume();if(my!==token)return;
+ source=ctx.createMediaStreamSource(stream);analyser=ctx.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=0;source.connect(analyser);spectrum=new Float32Array(analyser.frequencyBinCount);wave=new Float32Array(analyser.fftSize);
+ active=true;starting=false;started=performance.now();elapsed=0;noise=.0015;calibrateUntil=started+650;clearModel();ui.hint.textContent="Stay quiet briefly while the microphone calibrates.";
+ for(let t of stream.getAudioTracks())t.onended=()=>{if(active){stop();note("Microphone disconnected. Press Play to reconnect.")}};
+ if(navigator.wakeLock?.request)navigator.wakeLock.request("screen").then(w=>{if(active&&my===token)wake=w;else w.release().catch(()=>{})}).catch(()=>{});
+ loop=setInterval(tick,25);render()
+ }catch(e){await stop();note(e.name==="NotAllowedError"?"Microphone permission denied or this page cannot request it. Allow microphone access in browser settings and try again; if using a file preview, use HTTPS or localhost.":"Unable to start microphone: "+e.message);render()}}
+function acceptDemo(){let d=segment;segment=[];quietSince=0;detector.reset();if(d.length<3){ui.hint.textContent="That example was too short. Play at least three distinct attacks, then pause.";return}
+ demos.push(d);if(demos.length>5)demos.shift();let good=chooseTemplates(demos);
+ if(good){templates=good;matcher=new Matcher(templates,$("tolerance").value);count=3;mode="count";lastHit=0;ui.hint.textContent="Pattern learned. Keep playing — pauses between repetitions are no longer required.";note("");return}
+ ui.hint.textContent=demos.length<3?"Example "+demos.length+" of 3 captured. Play the same drill again, then pause.":"Examples differ. Play the same drill again at a comfortable speed.";if(demos.length>=3)note("Learning needs three similar examples. Extra or interrupted attempts are not counted.")}
+function tick(){if(!active||!analyser)return;let now=performance.now();analyser.getFloatTimeDomainData(wave);let energy=0;for(let x of wave)energy+=x*x;rms=Math.sqrt(energy/wave.length);ui.level.style.width=clamp((20*Math.log10(Math.max(rms,1e-6))+65)/55*100,0,100)+"%";
+ if(now<calibrateUntil){noise=Math.min(.025,Math.max(noise,rms));return}
+ threshold=clamp(Math.max(.0028,noise*3.5)*Number($("sensitivity").value),.0015,.12);
+ if(rms<threshold*.65)noise=.997*noise+.003*rms;
+ analyser.getFloatFrequencyData(spectrum);let f=featureFromSpectrum(spectrum,ctx.sampleRate,analyser.fftSize);let e=detector.frame(f,rms,threshold,now);
+ if(e){events++;lastEvent=now;if(mode==="learn"){segment.push(e);quietSince=0;if(segment.length>240){segment=[];detector.reset();note("Example is too long. Try a shorter drill (up to 240 detected attacks).");}}else if(mode==="count"&&matcher){let hit=matcher.push(e,now);if(hit){count++;if(hit.duration>0)durations.push(hit.duration);lastHit=now;ui.hint.textContent="Repetition counted. Keep going.";note("")}}}
+ if(mode==="learn"){if(!segment.length&&now-started<1800&&now>=calibrateUntil)ui.hint.textContent="Play one full repetition, then pause.";
+ if(segment.length){let pause=Number($("pause").value)*1000;let noAttack=now-lastEvent;
+ if(rms<threshold){if(!quietSince)quietSince=now}else quietSince=0;
+ if((quietSince&&now-quietSince>=pause)||noAttack>=pause+650)acceptDemo()}}
+ if(mode==="count"&&now-lastEvent>12000&&matcher){matcher.reset();ui.hint.textContent="Waiting for the next repetition."}
+ if(mode==="count"&&lastHit&&now-lastHit>1600&&now-lastEvent<2000)ui.hint.textContent="Listening for the learned pattern.";
+ if(now-lastRender>=100){lastRender=now;$("diagnostic").textContent="Audio "+ctx.sampleRate+" Hz · level "+(20*Math.log10(Math.max(rms,1e-6))).toFixed(0)+" dBFS · threshold "+(20*Math.log10(threshold)).toFixed(0)+" dBFS · detected attacks "+events+" · examples "+demos.map(d=>d.length).join("/")+(templates?" · learned lengths "+templates.map(t=>t.length).join("/"):"");render()}}
+ui.play.onclick=()=>active?stop():start();$("minus").onclick=()=>{if(count>0)count--;render()};$("plus").onclick=()=>{count++;render()};$("relearn").onclick=()=>{if(active){clearModel();started=performance.now();calibrateUntil=0}};$("reset").onclick=()=>{count=0;durations=[];matcher?.reset();render()};$("tolerance").onchange=()=>{if(templates)matcher=new Matcher(templates,$("tolerance").value)};$("clearHistory").onclick=()=>{history=[];try{localStorage.removeItem("pianorep.history")}catch{}historyRender()};
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&active){stop();note("Practice stopped because the page was hidden. Keep the browser visible while counting.")}});window.addEventListener("pagehide",()=>{if(active)stop()});historyRender();render();
+</script></body></html>
