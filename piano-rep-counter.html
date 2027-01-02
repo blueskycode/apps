@@ -10,7 +10,7 @@
 @media(max-height:720px){main{padding-top:14px}.hero{margin-top:17px;padding:17px 15px}.count{font-size:100px}.hint{min-height:36px}.steps{margin:10px 0}.stats{margin:10px 0}}
 </style></head><body>
 <main>
-<header><div><h1>Piano Rep Counter</h1><div class="version-row"><small class="version" aria-label="App version 1.5.0">v1.5.0</small><button type="button" id="aboutOpen" class="about-link" aria-haspopup="dialog">About</button></div></div><div id="status"><span class="dot"></span><span id="statusText">Ready</span></div></header>
+<header><div><h1>Piano Rep Counter</h1><div class="version-row"><small class="version" aria-label="App version 1.5.1">v1.5.1</small><button type="button" id="aboutOpen" class="about-link" aria-haspopup="dialog">About</button></div></div><div id="status"><span class="dot"></span><span id="statusText">Ready</span></div></header>
 <div class="notice" id="notice" role="alert"></div>
 <section class="hero" aria-label="Repetitions">
 <div id="phase" class="eyebrow">Train → practise</div>
@@ -22,6 +22,7 @@
 <div id="matchWrap" class="match" hidden aria-label="Pattern progress"><div id="match"></div></div>
 </section>
 <div class="controls"><button id="minus" class="adjust" aria-label="Subtract one repetition" disabled>−1</button><button id="play" class="primary">▶ Train</button><button id="plus" class="adjust" aria-label="Add one repetition" disabled>+1</button></div>
+<button id="refreshListening" hidden style="width:100%;margin-top:10px">Refresh listening</button>
 <button id="finishExample" hidden style="width:100%;margin-top:10px">Finish training rep</button>
 <div class="stats"><div class="stat"><small>Elapsed time</small><strong id="clock">00:00</strong></div><div class="stat"><small>Average detected rep</small><strong id="average">—</strong></div></div>
 <div class="aux"><button id="relearn" disabled>Train new drill</button><button id="reset" disabled>Reset count</button></div>
@@ -37,7 +38,7 @@
 <label>Practice retry timeout (no new notes)<select id="retryPause"><option value="1.5">1.5 seconds</option><option value="3" selected>3 seconds</option><option value="5">5 seconds</option><option value="8">8 seconds</option><option value="12">12 seconds</option><option value="20">20 seconds</option></select></label>
 <p style="font-size:13px;margin:7px 0 0">During learning, use a longer pause or Manual if you need time between notes. During practice, three or more unmatched attacks followed by the retry timeout trigger the double beep and reset recognition. Isolated stray notes are silently cleared.</p>
 <label>Microphone sensitivity<select id="sensitivity"><option value="0.55">Higher (quiet piano)</option><option value="1" selected>Normal</option><option value="2">Lower (noisy room)</option></select></label>
-<p id="diagnostic">Microphone not started.</p><p>Use the same piano tone and position throughout a session. Avoid backing tracks or metronome clicks audible to the phone. If learning mistakes occur, pause, press Train new drill and demonstrate again. With 2 or 3 training reps selected, extra examples may be needed if the attempts disagree. Wait for the short confirmation tone after each learning example. A double beep signals an unmatched or interrupted attempt after the practice retry timeout. The pattern matcher compares note order rather than requiring the original playing speed.</p>
+<p id="diagnostic">Microphone not started.</p><p>Refresh listening resets recognition and recalibrates the live microphone without clearing your count or learned drill. Stay quiet briefly when you tap it.</p><p>Use the same piano tone and position throughout a session. Avoid backing tracks or metronome clicks audible to the phone. If learning mistakes occur, pause, press Train new drill and demonstrate again. With 2 or 3 training reps selected, extra examples may be needed if the attempts disagree. Wait for the short confirmation tone after each learning example. A double beep signals an unmatched or interrupted attempt after the practice retry timeout. The pattern matcher compares note order rather than requiring the original playing speed.</p>
 <p>Blue bar: estimated progress through the learned pattern. The green meter shows microphone activity, not recognition confidence.</p>
 </details>
 <details><summary>Recent practice</summary><div class="history" id="history"></div><button id="clearHistory" style="margin-top:10px">Clear history</button></details>
@@ -134,7 +135,7 @@ if(typeof module!=="undefined")module.exports={featureDistance,makeFeature,featu
 const $=id=>document.getElementById(id);
 const ui={count:$("count"),phase:$("phase"),hint:$("hint"),play:$("play"),status:$("status"),statusText:$("statusText"),notice:$("notice"),level:$("level"),match:$("match"),steps:$("steps"),clock:$("clock"),average:$("average")};
 let stream=null,ctx=null,analyser=null,source=null,loop=null,wake=null,active=false,starting=false,mode="ready",count=0,started=0,elapsed=0,durations=[],demos=[],segment=[],templates=null,matcher=null,detector=new EventDetector(),quietSince=0,noise=.0015,calibrateUntil=0,rms=0,threshold=.007,events=0,lastEvent=0,lastHit=0,token=0,sessionSaved=false,lastRender=0;
-let savedTemplates=null,trainingReps=1,goal=30,goalAnnounced=false,modelPersisted=false;let previewCtx=null;let learnedCount=0,feedbackUntil=0,attemptEvents=0,attemptProgress=0,attemptQuietSince=0;
+let savedTemplates=null,trainingReps=1,goal=30,goalAnnounced=false,modelPersisted=false;let previewCtx=null;let cuePitches=[],noiseSamples=[],noiseReference=.0015,refreshes=0,rejected=0;let learnedCount=0,feedbackUntil=0,attemptEvents=0,attemptProgress=0,attemptQuietSince=0;
 let spectrum,wave,history=[];try{history=JSON.parse(localStorage.getItem("pianorep.history")||"[]");if(!Array.isArray(history))history=[]}catch{}
 // Save only the last learned feature vectors (not raw audio) and the goal.
 function loadPreferences(){
@@ -168,8 +169,8 @@ function setGoal(){
  if(goal!==n){goal=n;goalAnnounced=false;try{localStorage.setItem("pianorep.goal",String(goal))}catch{note("Unable to remember the goal. It will apply to this page only.")}if(mode==="count"&&reachedGoal()){goalAnnounced=true;ui.hint.textContent="Goal reached! Keep playing or stop.";feedback("goal")}}
  render();
 }
-// Short locally synthesized indicators; suspend detection briefly so the microphone
-// cannot count feedback tones as piano notes. No audio is recorded or sent anywhere.
+// Short locally synthesized indicators. Filter their frequencies during playback
+// rather than blanking the entire microphone. No audio is recorded or sent anywhere.
 function playFeedbackTone(c,ok){
  if(!c||c.state!=="running")throw new Error("Audio output is not running.");
  // One beep for success, two for retry, and a distinct two-pitch goal chime.
@@ -183,7 +184,7 @@ function playFeedbackTone(c,ok){
  osc.start(at);osc.stop(at+duration);
  }
  const last=beeps[beeps.length-1],duration=last[0]+last[1];
- if(c===ctx)feedbackUntil=Math.max(feedbackUntil,performance.now()+duration*1000+105);
+ if(c===ctx){const now=performance.now();if(now>=feedbackUntil)cuePitches=[];cuePitches=[...new Set([...cuePitches,...beeps.map(b=>b[2])])];feedbackUntil=Math.max(feedbackUntil,now+duration*1000+105)}
 }
 function feedback(ok){
  if($("feedback").value==="off"||!ctx)return;
@@ -202,7 +203,38 @@ async function testFeedback(ok){
  status.textContent=(ok==="goal"?"Goal chime":ok?"Success":"Failure")+" sent to audio output. If you cannot hear it, check media volume, mute and Bluetooth output.";
  }catch(e){status.textContent="Audio test failed: "+(e.message||"Audio output unavailable.")+" Try tapping again."}
 }
+// Mask the cue and its likely speaker harmonics while retaining unrelated pitches.
+function removeCue(db,sr,fft,hz,rms){
+ const df=sr/fft,bands=[];
+ for(const pitch of hz)for(let h=1;h<=3;h++)if(pitch*h<=5000)bands.push(pitch*h);
+ const width=Math.max(3.5*df,35),lo=Math.max(1,Math.ceil(48/df)),hi=Math.min(db.length-2,Math.floor(5000/df));let all=0,kept=0;
+ for(let i=lo;i<=hi;i++){let power=Number.isFinite(db[i])?Math.pow(10,db[i]/10):0;all+=power;
+ if(bands.some(p=>Math.abs(i*df-p)<=width))db[i]=-Infinity;else kept+=power}
+ return all>0?rms*Math.sqrt(clamp(kept/all,0,1)):0;
+}
+function resetNoise(now){noise=.0015;noiseReference=.0015;noiseSamples=[];calibrateUntil=now+650}
+function calibrateNoise(rms){if(Number.isFinite(rms))noiseSamples.push(rms)}
+function finishCalibration(){
+ if(noiseSamples.length){const a=noiseSamples.sort((x,y)=>x-y);noise=clamp(a[Math.floor((a.length-1)*.2)],.00015,.025);noiseReference=noise}
+ noiseSamples=[];calibrateUntil=0;
+}
+function updateNoise(rms){
+ // Do not ratchet the noise threshold upwards from piano decay tails.
+ if(rms<=noise*1.25)noise=clamp(noise*.99+rms*.01,.00015,Math.max(.0015,noiseReference*1.5));
+}
 function resetAttempt(){attemptEvents=0;attemptProgress=0;attemptQuietSince=0}
+function buildAnalyser(){
+ if(source)try{source.disconnect()}catch{}
+ source=ctx.createMediaStreamSource(stream);analyser=ctx.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=0;source.connect(analyser);spectrum=new Float32Array(analyser.frequencyBinCount);wave=new Float32Array(analyser.fftSize);
+}
+async function refreshListening(){
+ if(!active||mode!=="count"||!ctx||!stream)return;
+ const current=ctx,my=token;
+ try{if(current.state!=="running")await current.resume();if(!active||my!==token||ctx!==current)return;
+ if(!stream.getAudioTracks().some(t=>t.readyState==="live"))throw Error("Microphone track is no longer live.");
+ buildAnalyser();matcher=new Matcher(templates,$("tolerance").value);detector.reset();resetAttempt();lastEvent=0;lastHit=0;resetNoise(performance.now());refreshes++;ui.hint.textContent="Getting ready… stay quiet for a moment.";note("");render()
+ }catch(e){note("Unable to refresh listening. Stop and start practice again. "+e.message)}
+}
 // Use a longer gap than the note spacing actually demonstrated. The initial
 // 1.5-second window can be increased before starting very slow exercises.
 function learningPauseMs(){
@@ -224,16 +256,17 @@ function retryExpired(now){
  if(!matcher||!attemptEvents||now-lastEvent<Number($("retryPause").value)*1000)return false;
  const failed=attemptEvents>=3||(attemptEvents>=2&&attemptProgress>=.45);
  resetAttempt();matcher.reset();
- if(failed){ui.hint.textContent="Not matched. Ready to try again.";lastHit=0;feedback(false)}
+ if(rms<threshold)detector.reset();else detector.pending=null;
+ if(failed){rejected++;ui.hint.textContent="Not matched. Ready to try again.";lastHit=0;feedback(false)}
  return true;
 }
 function trainingProgress(){if(!demos.length)return 0;for(let i=0;i<demos.length;i++)for(let j=i+1;j<demos.length;j++)if(demoDistance(demos[i],demos[j])<=.29)return 2;return 1}
 function note(t){ui.notice.textContent=t;ui.notice.classList.toggle("show",!!t)}
 function timeFormat(seconds){let s=Math.floor(seconds);return Math.floor(s/60).toString().padStart(2,"0")+":"+(s%60).toString().padStart(2,"0")}
-function render(){ui.count.textContent=mode==="learn"?learnedCount:count;ui.clock.textContent=timeFormat(active?(performance.now()-started)/1000:elapsed);ui.average.textContent=durations.length?(durations.reduce((s,x)=>s+x,0)/durations.length).toFixed(1)+"s":"—";ui.play.textContent=starting?"Starting…":active?"■ Stop":savedTemplates?"▶ Practise":"▶ Train";ui.play.classList.toggle("stop",active);ui.play.disabled=starting;ui.status.classList.toggle("active",active);ui.statusText.textContent=starting?"Connecting":mode==="learn"?"Training":mode==="count"?"Practising":mode==="stopped"?"Stopped":"Ready";ui.phase.textContent=mode==="learn"?"Training · "+learnedCount+" of "+trainingReps:mode==="ready"?savedTemplates?"Ready to practise":"Train → practise":"Total repetitions";[...ui.steps.children].forEach((n,i)=>{n.hidden=i>=trainingReps;n.classList.toggle("full",i<learnedCount)});ui.steps.hidden=mode==="count"||mode==="stopped"||(mode==="ready"&&!!savedTemplates);$("matchWrap").hidden=mode!=="count";$("relearn").disabled=starting||(!active&&!savedTemplates);$("reset").disabled=mode!=="count"&&mode!=="stopped";$("minus").disabled=mode!=="count"&&mode!=="stopped"||count===0;$("plus").disabled=mode!=="count"&&mode!=="stopped";$("pause").disabled=mode==="count";$("trainingReps").disabled=starting||mode==="learn";$("finishExample").hidden=mode!=="learn";$("finishExample").disabled=!active||segment.length<3;ui.match.style.width=(matcher?matcher.progress*100:0)+"%";const gs=$("goalStatus"),done=mode!=="learn"&&reachedGoal();gs.hidden=goal===0;gs.classList.toggle("reached",done);gs.textContent=done?"Goal reached · "+goal+" reps":"Goal: "+goal+" reps"+(mode==="count"?" · "+Math.max(0,goal-count)+" to go":"")}
-function clearModel(){goalAnnounced=false;learnedCount=0;feedbackUntil=0;resetAttempt();demos=[];segment=[];templates=null;matcher=null;count=0;durations=[];events=0;lastEvent=0;lastHit=0;quietSince=0;detector.reset();sessionSaved=false;mode="learn";ui.hint.textContent=learningInstruction();note("");render()}
+function render(){ui.count.textContent=mode==="learn"?learnedCount:count;ui.clock.textContent=timeFormat(active?(performance.now()-started)/1000:elapsed);ui.average.textContent=durations.length?(durations.reduce((s,x)=>s+x,0)/durations.length).toFixed(1)+"s":"—";ui.play.textContent=starting?"Starting…":active?"■ Stop":savedTemplates?"▶ Practise":"▶ Train";ui.play.classList.toggle("stop",active);ui.play.disabled=starting;ui.status.classList.toggle("active",active);ui.statusText.textContent=starting?"Connecting":mode==="learn"?"Training":mode==="count"?"Practising":mode==="stopped"?"Stopped":"Ready";ui.phase.textContent=mode==="learn"?"Training · "+learnedCount+" of "+trainingReps:mode==="ready"?savedTemplates?"Ready to practise":"Train → practise":"Total repetitions";[...ui.steps.children].forEach((n,i)=>{n.hidden=i>=trainingReps;n.classList.toggle("full",i<learnedCount)});ui.steps.hidden=mode==="count"||mode==="stopped"||(mode==="ready"&&!!savedTemplates);$("matchWrap").hidden=mode!=="count";$("relearn").disabled=starting||(!active&&!savedTemplates);$("reset").disabled=mode!=="count"&&mode!=="stopped";$("minus").disabled=mode!=="count"&&mode!=="stopped"||count===0;$("plus").disabled=mode!=="count"&&mode!=="stopped";$("pause").disabled=mode==="count";$("trainingReps").disabled=starting||mode==="learn";$("refreshListening").hidden=mode!=="count"||!active;$("refreshListening").disabled=starting;$("finishExample").hidden=mode!=="learn";$("finishExample").disabled=!active||segment.length<3;ui.match.style.width=(matcher?matcher.progress*100:0)+"%";const gs=$("goalStatus"),done=mode!=="learn"&&reachedGoal();gs.hidden=goal===0;gs.classList.toggle("reached",done);gs.textContent=done?"Goal reached · "+goal+" reps":"Goal: "+goal+" reps"+(mode==="count"?" · "+Math.max(0,goal-count)+" to go":"")}
+function clearModel(){rejected=0;refreshes=0;cuePitches=[];goalAnnounced=false;learnedCount=0;feedbackUntil=0;resetAttempt();demos=[];segment=[];templates=null;matcher=null;count=0;durations=[];events=0;lastEvent=0;lastHit=0;quietSince=0;detector.reset();sessionSaved=false;mode="learn";ui.hint.textContent=learningInstruction();note("");render()}
 function beginPractice(){
- goalAnnounced=false;learnedCount=savedTemplates.length;feedbackUntil=0;resetAttempt();demos=[];segment=[];templates=savedTemplates;matcher=new Matcher(templates,$("tolerance").value);count=0;durations=[];events=0;lastEvent=0;lastHit=0;quietSince=0;detector.reset();sessionSaved=false;mode="count";ui.hint.textContent="Play your saved drill. No pauses needed.";note("");render()
+ rejected=0;refreshes=0;cuePitches=[];goalAnnounced=false;learnedCount=savedTemplates.length;feedbackUntil=0;resetAttempt();demos=[];segment=[];templates=savedTemplates;matcher=new Matcher(templates,$("tolerance").value);count=0;durations=[];events=0;lastEvent=0;lastHit=0;quietSince=0;detector.reset();sessionSaved=false;mode="count";ui.hint.textContent="Play your saved drill. No pauses needed.";note("");render()
 }
 function historyRender(){let h=$("history");h.replaceChildren();if(!history.length){h.textContent="No sessions saved yet.";return}for(let a of history.slice(0,12)){let row=document.createElement("div"),left=document.createElement("span"),right=document.createElement("strong");left.textContent=new Date(a.date).toLocaleString()+" · "+timeFormat(a.seconds);right.textContent=a.count+" reps";row.append(left,right);h.append(row)}}
 function saveHistory(){if(sessionSaved||!templates||count===0)return;history.unshift({date:Date.now(),seconds:elapsed,count});history=history.slice(0,60);try{localStorage.setItem("pianorep.history",JSON.stringify(history))}catch{}sessionSaved=true;historyRender()}
@@ -248,8 +281,8 @@ async function start(forceTraining=false){if(starting||active)return;starting=tr
  let s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1},video:false});
  if(my!==token){s.getTracks().forEach(t=>t.stop());return}stream=s;
  if(!await audioReady||ctx.state!=="running")await ctx.resume();if(my!==token)return;
- source=ctx.createMediaStreamSource(stream);analyser=ctx.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=0;source.connect(analyser);spectrum=new Float32Array(analyser.frequencyBinCount);wave=new Float32Array(analyser.fftSize);
- active=true;starting=false;started=performance.now();elapsed=0;noise=.0015;calibrateUntil=started+650;if(savedTemplates&&!forceTraining)beginPractice();else clearModel();ui.hint.textContent="Getting ready… stay quiet for a moment.";
+ buildAnalyser();
+ active=true;starting=false;started=performance.now();elapsed=0;resetNoise(started);if(savedTemplates&&!forceTraining)beginPractice();else clearModel();ui.hint.textContent="Getting ready… stay quiet for a moment.";
  for(let t of stream.getAudioTracks())t.onended=()=>{if(active){stop();note("Microphone disconnected. Tap the start button to reconnect.")}};
  if(navigator.wakeLock?.request)navigator.wakeLock.request("screen").then(w=>{if(active&&my===token)wake=w;else w.release().catch(()=>{})}).catch(()=>{});
  loop=setInterval(tick,25);render()
@@ -259,20 +292,22 @@ function acceptDemo(){let d=segment;segment=[];quietSince=0;detector.reset();if(
  if(good){templates=good;matcher=new Matcher(templates,$("tolerance").value);learnedCount=good.length;count=good.length;mode="count";lastHit=0;resetAttempt();ui.hint.textContent="Training complete! "+(count===1?"Your first rep counts.":"Your "+count+" reps count.")+" Keep playing — no pause needed.";note("");const stored=saveModel(good);if(!stored)note("Drill remembered for this page only. Browser storage is unavailable.");confirmRep();render();return}
  learnedCount=trainingProgress();if(learnedCount>previous){ui.hint.textContent="Rep "+learnedCount+" learned. "+learningInstruction();note("");feedback(true)}else{ui.hint.textContent="Not matched. Try the same drill again.";note("Training needs "+trainingReps+" matching reps.");feedback(false)}render()}
 function tick(){if(!active||!analyser)return;let now=performance.now();analyser.getFloatTimeDomainData(wave);let energy=0;for(let x of wave)energy+=x*x;rms=Math.sqrt(energy/wave.length);ui.level.style.width=clamp((20*Math.log10(Math.max(rms,1e-6))+65)/55*100,0,100)+"%";
- if(now<feedbackUntil)return;
- if(now<calibrateUntil){noise=Math.min(.025,Math.max(noise,rms));return}
+ const cueActive=now<feedbackUntil;
+ if(now<calibrateUntil){if(!cueActive)calibrateNoise(rms);return}
+ if(calibrateUntil)finishCalibration();
  if(ui.hint.textContent==="Getting ready… stay quiet for a moment.")ui.hint.textContent=mode==="count"?"Play your saved drill. No pauses needed.":learningInstruction();
  threshold=clamp(Math.max(.0028,noise*3.5)*Number($("sensitivity").value),.0015,.12);
- if(rms<threshold*.65)noise=.997*noise+.003*rms;
- analyser.getFloatFrequencyData(spectrum);let f=featureFromSpectrum(spectrum,ctx.sampleRate,analyser.fftSize);let e=detector.frame(f,rms,threshold,now);
+ if(!cueActive)updateNoise(rms);
+ analyser.getFloatFrequencyData(spectrum);if(cueActive)rms=removeCue(spectrum,ctx.sampleRate,analyser.fftSize,cuePitches,rms);else cuePitches=[];
+ let f=featureFromSpectrum(spectrum,ctx.sampleRate,analyser.fftSize);let e=detector.frame(f,rms,threshold,now);
  if(e){events++;lastEvent=now;if(mode==="learn"){segment.push(e);quietSince=0;if(segment.length>240){segment=[];detector.reset();note("Example is too long. Try a shorter drill (up to 240 detected attacks).");}}else if(mode==="count"&&matcher){attemptEvents++;attemptQuietSince=0;let hit=matcher.push(e,now);attemptProgress=Math.max(attemptProgress,matcher.progress);if(hit){count++;if(hit.duration>0)durations.push(hit.duration);lastHit=now;resetAttempt();ui.hint.textContent="Rep counted. Keep going.";note("");confirmRep();render()}}}
  if(mode==="learn"){if(!segment.length&&now-started<1800&&now>=calibrateUntil)ui.hint.textContent=learningInstruction();
  if(segment.length){let pause=learningPauseMs();let noAttack=now-lastEvent;
  if(rms<threshold){if(!quietSince)quietSince=now}else quietSince=0;
  if((quietSince&&now-quietSince>=pause)||noAttack>=pause+350)acceptDemo()}}
- if(mode==="count"&&retryExpired(now))render();
+ if(mode==="count"&&!cueActive&&retryExpired(now))render();
  if(mode==="count"&&lastHit&&now-lastHit>1600&&now-lastEvent<2000)ui.hint.textContent="Listening for the learned pattern.";
- if(now-lastRender>=100){lastRender=now;$("diagnostic").textContent="Audio "+ctx.sampleRate+" Hz · output "+ctx.state+" · level "+(20*Math.log10(Math.max(rms,1e-6))).toFixed(0)+" dBFS · threshold "+(20*Math.log10(threshold)).toFixed(0)+" dBFS · detected attacks "+events+" · examples "+demos.map(d=>d.length).join("/")+(mode==="learn"?" · learning pause "+(Number.isFinite(learningPauseMs())?(learningPauseMs()/1000).toFixed(1)+"s":"manual"):" · retry timeout "+$("retryPause").value+"s")+(templates?" · learned lengths "+templates.map(t=>t.length).join("/"):"");render()}}
-$("aboutOpen").onclick=()=>{$("aboutDialog").showModal()};ui.play.onclick=()=>active?stop():start();$("testSuccess").onclick=()=>testFeedback(true);$("testFailure").onclick=()=>testFeedback(false);$("testGoal").onclick=()=>testFeedback("goal");$("goal").onchange=setGoal;$("trainingReps").onchange=()=>{const n=Number($("trainingReps").value);if(![1,2,3].includes(n)||mode==="learn"||starting){$("trainingReps").value=String(trainingReps);return}trainingReps=n;try{localStorage.setItem("pianorep.trainingReps",String(n))}catch{note("Unable to remember the training setting. It applies to this page only.")}if(mode==="ready")ui.hint.textContent=readyInstruction();render()};$("finishExample").onclick=()=>{if(active&&mode==="learn"&&segment.length>=3&&performance.now()>=feedbackUntil)acceptDemo()};$("pause").onchange=()=>{if(mode==="learn"){quietSince=0;ui.hint.textContent=learningInstruction();render()}else if(mode==="ready")ui.hint.textContent=readyInstruction()};$("minus").onclick=()=>{if(count>0)count--;render()};$("plus").onclick=()=>{count++;if(active&&mode==="count"&&reachedGoal()&&!goalAnnounced)confirmRep();render()};$("relearn").onclick=()=>{if(starting)return;if(active){if(mode==="count"){elapsed=Math.max(0,(performance.now()-started)/1000);saveHistory()}clearModel();started=performance.now();calibrateUntil=0}else start(true)};$("reset").onclick=()=>{count=0;goalAnnounced=false;durations=[];matcher?.reset();resetAttempt();render()};$("tolerance").onchange=()=>{if(templates){matcher=new Matcher(templates,$("tolerance").value);resetAttempt()}};$("clearHistory").onclick=()=>{history=[];try{localStorage.removeItem("pianorep.history")}catch{}historyRender()};
+ if(now-lastRender>=100){lastRender=now;$("diagnostic").textContent="Audio "+ctx.sampleRate+" Hz · output "+ctx.state+" · level "+(20*Math.log10(Math.max(rms,1e-6))).toFixed(0)+" dBFS · threshold "+(20*Math.log10(threshold)).toFixed(0)+" dBFS · microphone "+(stream?.getAudioTracks()[0]?.muted?"muted":stream?.getAudioTracks()[0]?.readyState||"unknown")+" · detected attacks "+events+" · misses "+rejected+" · refreshes "+refreshes+" · examples "+demos.map(d=>d.length).join("/")+(mode==="learn"?" · learning pause "+(Number.isFinite(learningPauseMs())?(learningPauseMs()/1000).toFixed(1)+"s":"manual"):" · retry timeout "+$("retryPause").value+"s")+(templates?" · learned lengths "+templates.map(t=>t.length).join("/"):"");render()}}
+$("aboutOpen").onclick=()=>{$("aboutDialog").showModal()};ui.play.onclick=()=>active?stop():start();$("testSuccess").onclick=()=>testFeedback(true);$("testFailure").onclick=()=>testFeedback(false);$("testGoal").onclick=()=>testFeedback("goal");$("goal").onchange=setGoal;$("refreshListening").onclick=refreshListening;$("trainingReps").onchange=()=>{const n=Number($("trainingReps").value);if(![1,2,3].includes(n)||mode==="learn"||starting){$("trainingReps").value=String(trainingReps);return}trainingReps=n;try{localStorage.setItem("pianorep.trainingReps",String(n))}catch{note("Unable to remember the training setting. It applies to this page only.")}if(mode==="ready")ui.hint.textContent=readyInstruction();render()};$("finishExample").onclick=()=>{if(active&&mode==="learn"&&segment.length>=3&&performance.now()>=feedbackUntil)acceptDemo()};$("pause").onchange=()=>{if(mode==="learn"){quietSince=0;ui.hint.textContent=learningInstruction();render()}else if(mode==="ready")ui.hint.textContent=readyInstruction()};$("minus").onclick=()=>{if(count>0)count--;render()};$("plus").onclick=()=>{count++;if(active&&mode==="count"&&reachedGoal()&&!goalAnnounced)confirmRep();render()};$("relearn").onclick=()=>{if(starting)return;if(active){if(mode==="count"){elapsed=Math.max(0,(performance.now()-started)/1000);saveHistory()}clearModel();started=performance.now();calibrateUntil=0}else start(true)};$("reset").onclick=()=>{count=0;goalAnnounced=false;durations=[];matcher?.reset();resetAttempt();render()};$("tolerance").onchange=()=>{if(templates){matcher=new Matcher(templates,$("tolerance").value);resetAttempt()}};$("clearHistory").onclick=()=>{history=[];try{localStorage.removeItem("pianorep.history")}catch{}historyRender()};
 document.addEventListener("visibilitychange",()=>{if(document.hidden&&active){stop();note("Practice stopped because the page was hidden. Keep the browser visible while counting.")}});window.addEventListener("pagehide",()=>{if(active)stop()});loadPreferences();ui.hint.textContent=readyInstruction();historyRender();render();
 </script></body></html>
